@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel de Control (Web Serial PRO)</title>
+    
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; }
+        h1 { color: #1c1e21; text-align: center; margin-bottom: 30px; }
+        .container { display: flex; flex-wrap: wrap; justify-content: space-around; width: 100%; max-width: 1600px; margin: 0 auto; }
+        .panel { background-color: #ffffff; border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); margin: 15px; padding: 25px; flex-basis: 45%; min-width: 320px; box-sizing: border-box; }
+        h2 { border-bottom: 2px solid #f0f2f5; padding-bottom: 12px; margin-top: 0; color: #050505; }
+        .streams { display: flex; justify-content: space-between; flex-wrap: wrap; }
+        .streams img { width: 100%; max-width: 640px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 15px; background-color: #eee; }
+        #lista-uids { list-style-type: none; padding: 0; max-height: 400px; overflow-y: auto; }
+        #lista-uids li { background-color: #e7f3ff; border: 1px solid #cce0ff; padding: 12px 15px; margin-bottom: 8px; border-radius: 6px; font-family: 'Courier New', Courier, monospace; font-weight: bold; color: #004085; }
+        
+        .form-registro { display: flex; flex-direction: column; }
+        .form-registro label { margin-top: 15px; margin-bottom: 5px; font-weight: 600; color: #333; }
+        .form-registro input[type="text"],
+        .form-registro input[type="tel"] { padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+        .form-registro input[readonly] { background-color: #f0f2f5; }
+        .form-registro button { background-color: #007bff; color: white; border: none; padding: 12px; border-radius: 6px; font-size: 16px; cursor: pointer; margin-top: 10px; }
+        .form-registro button:hover { background-color: #0056b3; }
+        
+        #btn-conectar { background-color: #17a2b8; }
+        .lector-controles { display: flex; gap: 10px; }
+        .lector-controles button { flex: 1; background-color: #6c757d; }
+        #btn-escanear { background-color: #28a745; }
+        button[disabled] { background-color: #aaa; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <h1>Panel de Control de Seguridad</h1>
+
+    <div class="container">
+
+        <div class="panel" style="flex-basis: 100%;">
+            <h2>Video en Vivo</h2>
+            <div class="streams">
+                <img id="stream1" src="http://192.168.101.50:81/stream" alt="Cámara 1">
+                <img id="stream2" src="http://192.168.101.51:81/stream" alt="Cámara 2">
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Agregar Tarjetas (Usuarios)</h2>
+            <p>Conecta tu Arduino y presiona "Conectar".</p>
+            
+            <form id="form-registro" class="form-registro">
+                
+                <button type="button" id="btn-conectar">1. Conectar Arduino</button>
+                <p id="arduino-status" style="text-align: center; font-weight: bold;">Estado: Desconectado</p>
+                <hr style="border:none; margin: 5px 0;">
+
+                <label>2. Seleccionar Lector:</label>
+                <div class="lector-controles">
+                    <button type="button" id="btn-lector-pn" disabled>Activar PN532 (NFC)</button>
+                    <button type="button" id="btn-lector-rdm" disabled>Activar RDM6300 (125KHz)</button>
+                </div>
+                
+                <label for="reg-nombre" style="margin-top: 20px;">Nombre Completo:</label>
+                <input type="text" id="reg-nombre" required>
+                
+                <label for="reg-telefono">Número de Teléfono:</label>
+                <input type="tel" id="reg-telefono">
+
+                <label for="reg-rol">Rol (ej. Admin, Empleado):</label>
+                <input type="text" id="reg-rol" value="Usuario" required>
+
+                <label for="reg-uid">UID:</label>
+                <input type="text" id="reg-uid" readonly placeholder="Presiona 'Escanear'">
+                
+                <button type="button" id="btn-escanear" disabled>3. Escanear Tarjeta</button>
+                
+                <button type="submit" id="btn-guardar" disabled>4. Guardar Usuario en Firebase</button>
+            </form>
+        </div>
+
+        <div class="panel">
+            <h2>Usuarios Autorizados (Firebase)</h2>
+            <ul id="lista-uids"><li>Cargando...</li></ul>
+        </div>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+
+    <script>
+        // --- 1. CONFIGURACIÓN DE FIREBASE (¡LA TUYA!) ---
+        const firebaseConfig = {
+          apiKey: "AIzaSyDmFeJS5DAjnL5hA47iPFyDHQyJjHSPtVI",
+          authDomain: "seguritybriet.firebaseapp.com",
+          databaseURL: "https://seguritybriet-default-rtdb.firebaseio.com",
+          projectId: "seguritybriet",
+          storageBucket: "seguritybriet.firebasestorage.app",
+          messagingSenderId: "943333883065",
+          appId: "1:943333883065:web:bab8319505c498f46bef68",
+          measurementId: "G-3LQT4ZVTJJ"
+        };
+        
+        // --- 2. INICIALIZAR FIREBASE ---
+        firebase.initializeApp(firebaseConfig);
+        var database = firebase.database();
+        // ¡EDITA ESTO (2)! Pon la ruta donde guardás tus usuarios
+        var uidsRef = database.ref('/usuariosAutorizados');
+        
+        
+        // --- 3. LÓGICA DE WEB SERIAL (Conexión al Arduino) ---
+        let port;
+        let reader;
+        let writer;
+        let textDecoder = new TextDecoder();
+        let readableStreamClosed;
+        let isReading = false;
+        
+        const btnConectar = document.getElementById('btn-conectar');
+        const btnLectorPn = document.getElementById('btn-lector-pn');
+        const btnLectorRdm = document.getElementById('btn-lector-rdm');
+        const btnEscanear = document.getElementById('btn-escanear');
+        const btnGuardar = document.getElementById('btn-guardar');
+        const formRegistro = document.getElementById('form-registro');
+        const inputUid = document.getElementById('reg-uid');
+        const statusMsg = document.getElementById('arduino-status');
+
+        btnConectar.addEventListener('click', async () => {
+            if ("serial" in navigator) {
+                if (port) {
+                    await disconnectArduino();
+                } else {
+                    await connectArduino();
+                }
+            } else {
+                alert("Maje, tu navegador no soporta Web Serial. ¡Usa Edge o Chrome actualizados!");
+            }
+        });
+
+        async function connectArduino() {
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+                
+                writer = port.writable.getWriter();
+                
+                isReading = true;
+                readableStreamClosed = readLoop(); // Empezar a escuchar
+                
+                statusMsg.textContent = "Conectado";
+                btnConectar.textContent = "Desconectar Arduino";
+                btnLectorPn.disabled = false;
+                btnLectorRdm.disabled = false;
+                btnEscanear.disabled = false;
+                btnGuardar.disabled = false;
+                
+            } catch (error) {
+                statusMsg.textContent = "Error: " + error.message;
+                if(port) await port.close();
+                port = null;
+            }
+        }
+
+        async function disconnectArduino() {
+            isReading = false;
+            
+            if (writer) {
+                writer.releaseLock();
+                writer = null;
+            }
+            if (reader) {
+                await reader.cancel(); // Esto detiene el readLoop
+            }
+            
+            if(readableStreamClosed) await readableStreamClosed; // Esperar a que el bucle de lectura termine
+            
+            await port.close();
+            port = null;
+
+            statusMsg.textContent = "Desconectado";
+            btnConectar.textContent = "1. Conectar Arduino";
+            btnLectorPn.disabled = true;
+            btnLectorRdm.disabled = true;
+            btnEscanear.disabled = true;
+            btnGuardar.disabled = true;
+        }
+
+        async function readLoop() {
+             reader = port.readable.getReader();
+             let partialLine = "";
+             
+             while (port.readable && isReading) {
+                try {
+                    const { value, done } = await reader.read();
+                    
+                    if (done) {
+                        break;
+                    }
+                    
+                    partialLine += textDecoder.decode(value, {stream: true});
+                    
+                    while (partialLine.includes('\n')) {
+                        let eolIndex = partialLine.indexOf('\n');
+                        let line = partialLine.substring(0, eolIndex).trim();
+                        partialLine = partialLine.substring(eolIndex + 1);
+
+                        // --- INTELIGENCIA DE LECTURA ---
+                        console.log("Arduino dice:", line); // Para depurar
+
+                        if (line.startsWith("UID:")) {
+                            let uidData = line.split(" ")[0].split(":")[1]; 
+                            let source = line.includes("SRC:PN532") ? "PN532" : (line.includes("SRC:RDM") ? "RDM6300" : "Desconocido");
+                            
+                            inputUid.value = uidData;
+                            statusMsg.textContent = `UID ${source} Obtenido!`;
+                            btnEscanear.textContent = "3. Escanear Tarjeta";
+                            btnEscanear.disabled = false;
+                        
+                        } else if (line.startsWith("[Relé]") || line.startsWith("PN532 listo")) {
+                            statusMsg.textContent = line;
+                        
+                        } else if (line.startsWith("WARN:")) {
+                            statusMsg.textContent = line;
+                        }
+                        // Ignoramos todo lo demás
+                    }
+                } catch (error) {
+                    console.error("Error en bucle de lectura:", error);
+                    break;
+                }
+            }
+            
+            reader.releaseLock();
+        }
+        
+        // --- 4. LÓGICA DE BOTONES ---
+        async function sendArduinoCommand(cmd) {
+            if (!port || !writer) { alert("Arduino no conectado."); return; }
+            try {
+                const encoder = new TextEncoder();
+                await writer.write(encoder.encode(cmd));
+            } catch (error) {
+                alert("Error al enviar comando: " + error.message);
+            }
+        }
+
+        btnLectorPn.addEventListener('click', () => {
+            statusMsg.textContent = "Activando PN532...";
+            sendArduinoCommand('P'); // Envía el comando 'P'
+        });
+
+        btnLectorRdm.addEventListener('click', () => {
+            statusMsg.textContent = "Activando RDM6300...";
+            sendArduinoCommand('R'); // Envía el comando 'R'
+        });
+
+        btnEscanear.addEventListener('click', () => {
+            statusMsg.textContent = "Acerque la tarjeta...";
+            btnEscanear.textContent = "Escaneando (10s)...";
+            btnEscanear.disabled = true;
+            inputUid.value = "";
+            sendArduinoCommand('S'); // Envía el comando 'S'
+        });
+
+        // --- 5. LÓGICA DE FIREBASE (Guardar y Mostrar) ---
+        
+        var listaUI = document.getElementById('lista-uids');
+        
+        // Escucha por UIDs nuevos
+        uidsRef.on('child_added', (snapshot) => {
+            if (listaUI.innerHTML.includes('Cargando')) listaUI.innerHTML = '';
+            var uid = snapshot.key;
+            var data = snapshot.val();
+            var nombre = data.nombre ? data.nombre : "Sin nombre";
+            var nuevoLi = document.createElement('li');
+            nuevoLi.textContent = `${uid} (${nombre})`;
+            listaUI.appendChild(nuevoLi);
+        });
+
+        // Guardar el formulario
+        formRegistro.addEventListener('submit', (e) => {
+            e.preventDefault(); // Evitar que la página se recargue
+            var nombre = document.getElementById('reg-nombre').value;
+            var telefono = document.getElementById('reg-telefono').value;
+            var rol = document.getElementById('reg-rol').value;
+            var uid = inputUid.value.replace(/:/g, '').replace(/\s/g, '').toUpperCase();
+
+            if (uid.length < 3) {
+                alert("Error: Debes escanear una tarjeta primero.");
+                return;
+            }
+            
+            var nuevoUsuario = {
+                nombre: nombre,
+                telefono: telefono,
+                rol: rol,
+                registradoEl: new Date().toISOString()
+            };
+
+            btnGuardar.textContent = "Guardando...";
+            // Usamos el UID limpio como llave
+            uidsRef.child(uid).set(nuevoUsuario)
+                .then(() => {
+                    alert("¡Usuario " + nombre + " guardado en Firebase!");
+                    formRegistro.reset(); // Limpiar el formulario
+                    inputUid.value = ""; // Limpiar el UID
+                    btnGuardar.textContent = "4. Guardar Usuario en Firebase";
+                })
+                .catch((error) => {
+                    // ¡AQUÍ ESTABA EL ERROR!
+                    alert("Error al guardar: " + error.message);
+                    btnGuardar.textContent = "4. Guardar Usuario en Firebase";
+                });
+        });
+
+        // --- Lógica de las cámaras (EXISTENTE) ---
+        document.getElementById('stream1').onerror = function() { setTimeout(() => { this.src = this.src; }, 2000); };
+        document.getElementById('stream2').onerror = function() { setTimeout(() => { this.src = this.src; }, 2000); };
+
+    </script>
+</body>
+</html>
